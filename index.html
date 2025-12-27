@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 手势交互游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            background: #000;
+            color: #fff;
+        }
+
+        #container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+
+        #canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 14px;
+            line-height: 1.6;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            max-width: 300px;
+        }
+
+        #status {
+            font-weight: bold;
+            color: #00ff88;
+            margin-bottom: 8px;
+            font-size: 16px;
+        }
+
+        #instructions {
+            font-size: 12px;
+            color: #ccc;
+            line-height: 1.4;
+        }
+
+        #camera-status {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 12px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 24px;
+            color: #00ff88;
+            text-align: center;
+            text-shadow: 0 0 20px rgba(0, 255, 136, 0.5);
+        }
+
+        .loading-spinner {
+            width: 50px;
+            height: 50px;
+            border: 3px solid rgba(0, 255, 136, 0.3);
+            border-top: 3px solid #00ff88;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        #error-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 0, 0, 0.8);
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+            display: none;
+            max-width: 400px;
+        }
+
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 160px;
+            height: 120px;
+            border: 2px solid rgba(0, 255, 136, 0.5);
+            border-radius: 8px;
+            overflow: hidden;
+            background: rgba(0, 0, 0, 0.5);
+        }
+
+        #input-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+
+        .gesture-indicator {
+            position: absolute;
+            bottom: 150px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 11px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+
+        .gesture-indicator.active {
+            opacity: 1;
+        }
+
+        #hand-landmarks {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 8px;
+            font-size: 10px;
+            font-family: monospace;
+            max-width: 200px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .particle-info {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 18px;
+            color: #ff6b6b;
+            text-shadow: 0 0 10px rgba(255, 107, 107, 0.8);
+            opacity: 0;
+            transition: opacity 0.5s;
+            pointer-events: none;
+        }
+
+        .particle-info.active {
+            opacity: 1;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <canvas id="canvas"></canvas>
+        
+        <div id="ui-overlay">
+            <div id="status">准备就绪</div>
+            <div id="instructions">
+                <strong>操作说明：</strong><br>
+                1. 张开手掌 → 模型上升<br>
+                2. 握拳 → 模型靠近并悬停<br>
+                3. 张开手掌 → 粒子消散<br>
+                <br>
+                <em>请允许摄像头权限以开始游戏</em>
+            </div>
+        </div>
+
+        <div id="camera-status">📷 摄像头: 未启动</div>
+        
+        <div id="loading">
+            <div class="loading-spinner"></div>
+            <div>正在初始化...</div>
+        </div>
+
+        <div id="error-message"></div>
+
+        <div id="video-container" style="display: none;">
+            <video id="input-video" playsinline></video>
+        </div>
+
+        <div id="gesture-indicator" class="gesture-indicator">手势: 无</div>
+        <div id="hand-landmarks" style="display: none;">等待手部数据...</div>
+        <div id="particle-effect" class="particle-info">✨ 粒子消散中...</div>
+    </div>
+
+    <!-- CDN Dependencies -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+    <script>
+        // 游戏状态管理
+        const GameState = {
+            IDLE: 'IDLE',
+            ASCENDING: 'ASCENDING',
+            HOVERING_NEAR: 'HOVERING_NEAR',
+            DISSOLVING: 'DISSOLVING'
+        };
+
+        class GestureGame {
+            constructor() {
+                this.state = GameState.IDLE;
+                this.scene = null;
+                this.camera = null;
+                this.renderer = null;
+                this.model = null;
+                this.background = null;
+                this.particles = null;
+                this.particleSystem = null;
+                
+                // 手势相关
+                this.hands = null;
+                this.cameraUtils = null;
+                this.videoElement = null;
+                this.inputVideo = null;
+                this.isCameraActive = false;
+                this.lastHandState = null;
+                
+                // 模型初始位置
+                this.modelInitialPosition = { x: 0, y: -7, z: -25 };
+                this.modelTargetPosition = { x: 0, y: 0, z: -8 };
+                
+                // UI 元素
+                this.ui = {
+                    status: document.getElementById('status'),
+                    instructions: document.getElementById('instructions'),
+                    cameraStatus: document.getElementById('camera-status'),
+                    loading: document.getElementById('loading'),
+                    error: document.getElementById('error-message'),
+                    videoContainer: document.getElementById('video-container'),
+                    gestureIndicator: document.getElementById('gesture-indicator'),
+                    handLandmarks: document.getElementById('hand-landmarks'),
+                    particleInfo: document.getElementById('particle-effect')
+                };
+
+                this.init();
+            }
+
+            async init() {
+                try {
+                    this.setupThreeJS();
+                    await this.loadAssets();
+                    this.setupLights();
+                    this.setupBackground();
+                    this.setupEventListeners();
+                    this.hideLoading();
+                    this.updateUI();
+                } catch (error) {
+                    this.showError(`初始化失败: ${error.message}`);
+                }
+            }
+
+            setupThreeJS() {
+                // 场景
+                this.scene = new THREE.Scene();
+                this.scene.fog = new THREE.Fog(0x000000, 10, 50);
+
+                // 相机
+                this.camera = new THREE.PerspectiveCamera(
+                    75,
+                    window.innerWidth / window.innerHeight,
+                    0.1,
+                    1000
+                );
+                this.camera.position.set(0, 0, 5);
+
+                // 渲染器
+                this.renderer = new THREE.WebGLRenderer({
+                    canvas: document.getElementById('canvas'),
+                    antialias: true,
+                    alpha: true
+                });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(window.devicePixelRatio);
+                this.renderer.shadowMap.enabled = true;
+                this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+                // 窗口大小调整
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                    this.updateBackground();
+                });
+            }
+
+            async loadAssets() {
+                // 由于我们无法实际加载外部文件，这里创建一个替代的3D模型
+                // 在实际应用中，这里会使用 GLTFLoader 加载 model.glb
+                await this.createFallbackModel();
+            }
+
+            async createFallbackModel() {
+                // 创建一个复杂的3D几何体作为模型替代
+                const geometry = new THREE.IcosahedronGeometry(1.5, 1);
+                
+                // 创建多种材质组合
+                const materials = [
+                    new THREE.MeshStandardMaterial({
+                        color: 0x00ff88,
+                        metalness: 0.8,
+                        roughness: 0.2,
+                        emissive: 0x00ff88,
+                        emissiveIntensity: 0.2
+                    }),
+                    new THREE.MeshStandardMaterial({
+                        color: 0x0088ff,
+                        metalness: 0.6,
+                        roughness: 0.3,
+                        emissive: 0x0088ff,
+                        emissiveIntensity: 0.1
+                    })
+                ];
+
+                this.model = new THREE.Mesh(geometry, materials[0]);
+                this.model.position.set(
+                    this.modelInitialPosition.x,
+                    this.modelInitialPosition.y,
+                    this.modelInitialPosition.z
+                );
+                this.model.castShadow = true;
+                this.model.receiveShadow = true;
+                
+                // 添加内部核心
+                const coreGeometry = new THREE.SphereGeometry(0.8, 16, 16);
+                const coreMaterial = new THREE.MeshStandardMaterial({
+                    color: 0xffffff,
+                    emissive: 0xffffff,
+                    emissiveIntensity: 0.5,
+                    transparent: true,
+                    opacity: 0.8
+                });
+                const core = new THREE.Mesh(coreGeometry, coreMaterial);
+                this.model.add(core);
+
+                this.scene.add(this.model);
+
+                // 添加一些装饰性几何体
+                const ringGeometry = new THREE.TorusGeometry(2.5, 0.05, 8, 32);
+                const ringMaterial = new THREE.MeshBasicMaterial({
+                    color: 0x00ff88,
+                    transparent: true,
+                    opacity: 0.3
+                });
+                const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+                ring.rotation.x = Math.PI / 2;
+                this.model.add(ring);
+            }
+
+            setupLights() {
+                // 环境光 - 暗色
+                const ambientLight = new THREE.AmbientLight(0x1a1a2e, 0.4);
+                this.scene.add(ambientLight);
+
+                // 主方向光1 - 冷色调
+                const dirLight1 = new THREE.DirectionalLight(0x0088ff, 0.8);
+                dirLight1.position.set(5, 10, 5);
+                dirLight1.castShadow = true;
+                dirLight1.shadow.mapSize.width = 2048;
+                dirLight1.shadow.mapSize.height = 2048;
+                dirLight1.shadow.camera.near = 0.5;
+                dirLight1.shadow.camera.far = 50;
+                this.scene.add(dirLight1);
+
+                // 主方向光2 - 暖色调
+                const dirLight2 = new THREE.DirectionalLight(0xff8800, 0.6);
+                dirLight2.position.set(-5, 5, -5);
+                dirLight2.castShadow = true;
+                this.scene.add(dirLight2);
+
+                // 轮廓光 - 绿色
+                const rimLight = new THREE.DirectionalLight(0x00ff88, 0.3);
+                rimLight.position.set(0, -5, -10);
+                this.scene.add(rimLight);
+
+                // 点光源 - 动态效果
+                const pointLight = new THREE.PointLight(0x00ff88, 0.5, 20);
+                pointLight.position.set(0, 2, 0);
+                this.scene.add(pointLight);
+
+                // 动画点光源
+                gsap.to(pointLight.position, {
+                    y: -2,
+                    duration: 3,
+                    repeat: -1,
+                    yoyo: true,
+                    ease: "sine.inOut"
+                });
+            }
+
+            setupBackground() {
+                // 创建程序化背景纹理
+                const canvas = document.createElement('canvas');
+                canvas.width = 2048;
+                canvas.height = 2048;
+                const ctx = canvas.getContext('2d');
+
+                // 渐变背景
+                const gradient = ctx.createRadialGradient(1024, 1024, 0, 1024, 1024, 1024);
+                gradient.addColorStop(0, '#0a0a1a');
+                gradient.addColorStop(0.5, '#050510');
+                gradient.addColorStop(1, '#000000');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, 2048, 2048);
+
+                // 添加星点
+                for (let i = 0; i < 200; i++) {
+                    const x = Math.random() * 2048;
+                    const y = Math.random() * 2048;
+                    const size = Math.random() * 2 + 0.5;
+                    const opacity = Math.random() * 0.5 + 0.2;
+                    
+                    ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
+                    ctx.beginPath();
+                    ctx.arc(x, y, size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // 添加网格线
+                ctx.strokeStyle = 'rgba(0, 255, 136, 0.05)';
+                ctx.lineWidth = 1;
+                const gridSize = 128;
+                for (let i = 0; i < 2048; i += gridSize) {
+                    ctx.beginPath();
+                    ctx.moveTo(i, 0);
+                    ctx.lineTo(i, 2048);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(0, i);
+                    ctx.lineTo(2048, i);
+                    ctx.stroke();
+                }
+
+                const texture = new THREE.CanvasTexture(canvas);
+                texture.wrapS = THREE.RepeatWrapping;
+                texture.wrapT = THREE.RepeatWrapping;
+
+                // 创建背景平面
+                const geometry = new THREE.PlaneGeometry(100, 100);
+                const material = new THREE.MeshBasicMaterial({
+                    map: texture,
+                    transparent: true,
+                    opacity: 0.6,
+                    side: THREE.DoubleSide
+                });
+
+                this.background = new THREE.Mesh(geometry, material);
+                this.background.position.set(0, 0, -40);
+                this.scene.add(this.background);
+
+                this.updateBackground();
+            }
+
+            updateBackground() {
+                if (!this.background) return;
+                
+                // 根据窗口比例调整背景大小
+                const aspect = window.innerWidth / window.innerHeight;
+                const baseScale = 15;
+                
+                if (aspect > 1) {
+                    this.background.scale.set(baseScale * aspect, baseScale, 1);
+                } else {
+                    this.background.scale.set(baseScale, baseScale / aspect, 1);
+                }
+
+                // 背景视差效果
+                gsap.to(this.background.position, {
+                    z: -35,
+                    duration: 10,
+                    repeat: -1,
+                    yoyo: true,
+                    ease: "sine.inOut"
+                });
+            }
+
+            async setupMediaPipe() {
+                try {
+                    this.videoElement = this.ui.videoContainer.querySelector('#input-video');
+                    this.inputVideo = this.videoElement;
+
+                    // 初始化 MediaPipe Hands
+                    this.hands = new Hands({
+                        locateFile: (file) => {
+                            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                        }
+                    });
+
+                    this.hands.setOptions({
+                        maxNumHands: 1,
+                        modelComplexity: 1,
+                        minDetectionConfidence: 0.7,
+                        minTrackingConfidence: 0.7
+                    });
+
+                    this.hands.onResults(this.onHandResults.bind(this));
+
+                    // 设置摄像头
+                    this.cameraUtils = new Camera(this.videoElement, {
+                        onFrame: async () => {
+                            await this.hands.send({ image: this.videoElement });
+                        },
+                        width: 640,
+                        height: 480
+                    });
+
+                    await this.cameraUtils.start();
+                    this.isCameraActive = true;
+                    this.ui.videoContainer.style.display = 'block';
+                    this.ui.handLandmarks.style.display = 'block';
+                    this.updateCameraStatus();
+
+                } catch (error) {
+                    console.error('MediaPipe 初始化失败:', error);
+                    this.showError('摄像头初始化失败，请检查权限设置');
+                }
+            }
+
+            onHandResults(results) {
+                if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                    this.lastHandState = null;
+                    this.updateGestureIndicator('无');
+                    return;
+                }
+
+                const landmarks = results.multiHandLandmarks[0];
+                this.updateHandLandmarks(landmarks);
+                
+                // 分析手势
+                const gesture = this.analyzeGesture(landmarks);
+                this.updateGestureIndicator(gesture);
+                
+                // 处理手势逻辑
+                this.handleGesture(gesture, landmarks);
+            }
+
+            analyzeGesture(landmarks) {
+                // 计算手掌关键点距离
+                const thumbTip = landmarks[4];
+                const indexTip = landmarks[8];
+                const middleTip = landmarks[12];
+                const ringTip = landmarks[16];
+                const pinkyTip = landmarks[20];
+                const wrist = landmarks[0];
+
+                // 计算手掌宽度和高度
+                const palmWidth = this.distance(landmarks[17], landmarks[5]);
+                const palmHeight = this.distance(wrist, landmarks[9]);
+
+                // 检查手指是否伸直
+                const isFingerStraight = (tip, pip, mcp) => {
+                    const angle1 = this.angle(tip, pip, mcp);
+                    return angle1 > 150; // 接近180度为伸直
+                };
+
+                const indexStraight = isFingerStraight(indexTip, landmarks[6], landmarks[5]);
+                const middleStraight = isFingerStraight(middleTip, landmarks[10], landmarks[9]);
+                const ringStraight = isFingerStraight(ringTip, landmarks[14], landmarks[13]);
+                const pinkyStraight = isFingerStraight(pinkyTip, landmarks[18], landmarks[17]);
+
+                // 检查拇指位置
+                const thumbDistance = this.distance(thumbTip, indexTip);
+                const isThumbOpen = thumbDistance > palmWidth * 0.3;
+
+                // 手掌张开程度
+                const openFingers = [indexStraight, middleStraight, ringStraight, pinkyStraight].filter(Boolean).length;
+                
+                // 握拳检测：所有手指弯曲且拇指靠近
+                const isFist = openFingers === 0 && !isThumbOpen;
+
+                // 张开手掌检测：至少3个手指伸直
+                const isPalmOpen = openFingers >= 3 && isThumbOpen;
+
+                if (isFist) return '握拳';
+                if (isPalmOpen) return '张开手掌';
+                if (openFingers === 1) return '单指';
+                if (openFingers === 2) return '双指';
+                
+                return '其他';
+            }
+
+            handleGesture(gesture, landmarks) {
+                const handY = landmarks[0].y; // 手腕Y坐标（0-1范围）
+                const handX = landmarks[0].x; // 手腕X坐标
+
+                switch (this.state) {
+                    case GameState.IDLE:
+                        if (gesture === '张开手掌') {
+                            this.startAscending();
+                        }
+                        break;
+
+                    case GameState.ASCENDING:
+                        if (gesture === '张开手掌') {
+                            // 根据手的高度控制模型高度
+                            this.updateModelHeight(handY);
+                        } else if (gesture === '握拳') {
+                            // 如果模型已经上升到足够高，进入悬停阶段
+                            if (this.model.position.y > -2) {
+                                this.startHovering();
+                            }
+                        }
+                        break;
+
+                    case GameState.HOVERING_NEAR:
+                        if (gesture === '张开手掌') {
+                            this.startDissolving();
+                        }
+                        break;
+                }
+
+                // 在悬停阶段，可以添加一些基于手部位置的微调
+                if (this.state === GameState.HOVERING_NEAR && this.model) {
+                    // 轻微的X轴偏移
+                    const offsetX = (handX - 0.5) * 2; // -1 到 1
+                    gsap.to(this.model.position, {
+                        x: offsetX * 0.5,
+                        duration: 0.5,
+                        ease: "power2.out"
+                    });
+                }
+            }
+
+            startAscending() {
+                if (this.state !== GameState.IDLE) return;
+                
+                this.state = GameState.ASCENDING;
+                this.updateStatus('阶段1: 上升中 - 张开手掌控制高度');
+                
+                // 视觉反馈
+                gsap.to(this.model.material, {
+                    emissiveIntensity: 0.5,
+                    duration: 0.5
+                });
+            }
+
+            updateModelHeight(handY) {
+                if (!this.model) return;
+
+                // 手部Y坐标（0-1）映射到模型高度（-7到15）
+                // 手越高（handY越小），模型越高
+                const targetY = this.modelInitialPosition.y + (1 - handY) * (15 - this.modelInitialPosition.y);
+                
+                // 限制范围
+                const clampedY = Math.max(this.modelInitialPosition.y, Math.min(15, targetY));
+
+                gsap.to(this.model.position, {
+                    y: clampedY,
+                    duration: 0.3,
+                    ease: "power2.out"
+                });
+
+                // 旋转效果
+                gsap.to(this.model.rotation, {
+                    y: this.model.rotation.y + 0.1,
+                    duration: 0.3
+                });
+
+                // 检查是否达到最高点
+                if (clampedY > 10) {
+                    this.updateStatus('阶段1: 已接近最高点，握拳可进入阶段2');
+                }
+            }
+
+            startHovering() {
+                if (this.state !== GameState.ASCENDING) return;
+
+                this.state = GameState.HOVERING_NEAR;
+                this.updateStatus('阶段2: 靠近并悬停 - 张开手掌进入阶段3');
+
+                // 使用GSAP移动到摄像机前方
+                gsap.to(this.model.position, {
+                    x: this.modelTargetPosition.x,
+                    y: this.modelTargetPosition.y,
+                    z: this.modelTargetPosition.z,
+                    duration: 1.5,
+                    ease: "power3.inOut",
+                    onComplete: () => {
+                        this.startFloating();
+                    }
+                });
+
+                // 缩放效果
+                gsap.to(this.model.scale, {
+                    x: 1.2,
+                    y: 1.2,
+                    z: 1.2,
+                    duration: 1,
+                    ease: "elastic.out(1, 0.5)"
+                });
+
+                // 材质变化
+                gsap.to(this.model.material.color, {
+                    r: 0.0,
+                    g: 0.5,
+                    b: 1.0,
+                    duration: 1
+                });
+            }
+
+            startFloating() {
+                if (this.state !== GameState.HOVERING_NEAR) return;
+
+                // 上下浮动动画
+                gsap.to(this.model.position, {
+                    y: this.modelTargetPosition.y + 0.5,
+                    duration: 2,
+                    repeat: -1,
+                    yoyo: true,
+                    ease: "sine.inOut"
+                });
+
+                // 旋转动画
+                gsap.to(this.model.rotation, {
+                    x: 0.2,
+                    y: Math.PI * 2,
+                    duration: 8,
+                    repeat: -1,
+                    ease: "none"
+                });
+            }
+
+            startDissolving() {
+                if (this.state !== GameState.HOVERING_NEAR) return;
+
+                this.state = GameState.DISSOLVING;
+                this.updateStatus('阶段3: 化为灰烬粒子');
+                this.showParticleEffect();
+
+                // 停止浮动动画
+                gsap.killTweensOf(this.model.position);
+                gsap.killTweensOf(this.model.rotation);
+
+                // 隐藏原模型
+                gsap.to(this.model.scale, {
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                    duration: 0.8,
+                    ease: "back.in(2)",
+                    onComplete: () => {
+                        this.model.visible = false;
+                        this.createParticleSystem();
+                    }
+                });
+
+                // 材质闪烁
+                gsap.to(this.model.material, {
+                    emissiveIntensity: 2,
+                    duration: 0.5,
+                    yoyo: true,
+                    repeat: 3
+                });
+            }
+
+            createParticleSystem() {
+                if (!this.model) return;
+
+                // 获取模型的顶点信息（使用我们创建的几何体）
+                const geometry = this.model.geometry;
+                const vertices = geometry.attributes.position;
+                const vertexCount = vertices.count;
+
+                // 创建粒子系统
+                const particleGeometry = new THREE.BufferGeometry();
+                const positions = [];
+                const velocities = [];
+                const sizes = [];
+                const opacities = [];
+
+                // 基于模型顶点生成粒子
+                for (let i = 0; i < vertexCount; i++) {
+                    const x = vertices.getX(i) + this.model.position.x;
+                    const y = vertices.getY(i) + this.model.position.y;
+                    const z = vertices.getZ(i) + this.model.position.z;
+                    
+                    positions.push(x, y, z);
+                    
+                    // 随机速度 - 向外发散
+                    const velocity = new THREE.Vector3(
+                        (Math.random() - 0.5) * 2,
+                        Math.random() * 2 + 0.5, // 向上
+                        (Math.random() - 0.5) * 2
+                    );
+                    velocities.push(velocity.x, velocity.y, velocity.z);
+                    
+                    // 随机大小
+                    sizes.push(Math.random() * 3 + 1);
+                    
+                    // 初始透明度
+                    opacities.push(1.0);
+                }
+
+                // 添加额外的随机粒子
+                for (let i = 0; i < 500; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = Math.random() * 2;
+                    const height = Math.random() * 2;
+                    
+                    positions.push(
+                        Math.cos(angle) * radius + this.model.position.x,
+                        this.model.position.y + height,
+                        Math.sin(angle) * radius + this.model.position.z
+                    );
+                    
+                    const velocity = new THREE.Vector3(
+                        Math.cos(angle) * (Math.random() * 1.5 + 0.5),
+                        Math.random() * 2 + 1,
+                        Math.sin(angle) * (Math.random() * 1.5 + 0.5)
+                    );
+                    velocities.push(velocity.x, velocity.y, velocity.z);
+                    
+                    sizes.push(Math.random() * 2 + 0.5);
+                    opacities.push(0.8);
+                }
+
+                particleGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                particleGeometry.setAttribute('velocity', new THREE.Float32BufferAttribute(velocities, 3));
+                particleGeometry.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+                particleGeometry.setAttribute('opacity', new THREE.Float32BufferAttribute(opacities, 1));
+
+                // 创建粒子材质
+                const particleMaterial = new THREE.PointsMaterial({
+                    color: 0x00ff88,
+                    size: 0.1,
+                    transparent: true,
+                    opacity: 1,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    sizeAttenuation: true
+                });
+
+                this.particleSystem = new THREE.Points(particleGeometry, particleMaterial);
+                this.scene.add(this.particleSystem);
+
+                // 开始粒子动画
+                this.animateParticles();
+            }
+
+            animateParticles() {
+                if (!this.particleSystem) return;
+
+                const positions = this.particleSystem.geometry.attributes.position.array;
+                const velocities = this.particleSystem.geometry.attributes.velocity.array;
+                const opacities = this.particleSystem.geometry.attributes.opacity.array;
+                
+                let life = 0;
+                const maxLife = 3; // 3秒生命周期
+
+                const animate = () => {
+                    if (this.state !== GameState.DISSOLVING) return;
+
+                    life += 0.016; // 约60fps
+                    
+                    if (life >= maxLife) {
+                        this.resetGame();
+                        return;
+                    }
+
+                    // 更新粒子位置和透明度
+                    for (let i = 0; i < positions.length; i += 3) {
+                        // 添加噪声运动
+                        const noiseX = Math.sin(life * 2 + i) * 0.1;
+                        const noiseY = Math.cos(life * 1.5 + i) * 0.1;
+                        const noiseZ = Math.sin(life * 2.5 + i) * 0.1;
+
+                        positions[i] += velocities[i] * 0.02 + noiseX;
+                        positions[i + 1] += velocities[i + 1] * 0.02 + noiseY;
+                        positions[i + 2] += velocities[i + 2] * 0.02 + noiseZ;
+
+                        // 透明度衰减
+                        const baseOpacity = opacities[i / 3];
+                        const fadeOut = 1 - (life / maxLife);
+                        const currentOpacity = baseOpacity * fadeOut * 2;
+                        
+                        // 通过缩放大小来模拟透明度变化（PointsMaterial不支持逐粒子透明度）
+                        if (currentOpacity < 0.1) {
+                            positions[i] = 9999; // 移出视野
+                        }
+                    }
+
+                    this.particleSystem.geometry.attributes.position.needsUpdate = true;
+                    this.particleSystem.material.opacity = 1 - (life / maxLife);
+                    this.particleSystem.material.size = 0.1 + (life / maxLife) * 0.2;
+
+                    requestAnimationFrame(animate);
+                };
+
+                animate();
+            }
+
+            resetGame() {
+                // 清理粒子系统
+                if (this.particleSystem) {
+                    this.scene.remove(this.particleSystem);
+                    this.particleSystem.geometry.dispose();
+                    this.particleSystem.material.dispose();
+                    this.particleSystem = null;
+                }
+
+                // 重置模型
+                if (this.model) {
+                    this.model.visible = true;
+                    this.model.position.set(
+                        this.modelInitialPosition.x,
+                        this.modelInitialPosition.y,
+                        this.modelInitialPosition.z
+                    );
+                    this.model.scale.set(1, 1, 1);
+                    this.model.rotation.set(0, 0, 0);
+                    
+                    // 重置材质
+                    if (this.model.material) {
+                        this.model.material.color.setHex(0x00ff88);
+                        this.model.material.emissiveIntensity = 0.2;
+                    }
+                }
+
+                // 重置状态
+                this.state = GameState.IDLE;
+                this.updateStatus('准备就绪 - 可重新开始');
+                this.hideParticleEffect();
+
+                // 停止所有GSAP动画
+                gsap.killTweensOf(this.model.position);
+                gsap.killTweensOf(this.model.rotation);
+                gsap.killTweensOf(this.model.scale);
+                gsap.killTweensOf(this.model.material);
+            }
+
+            setupEventListeners() {
+                // 点击开始摄像头
+                document.addEventListener('click', async () => {
+                    if (!this.isCameraActive) {
+                        await this.setupMediaPipe();
+                    }
+                }, { once: true });
+
+                // 键盘快捷键
+                document.addEventListener('keydown', (e) => {
+                    switch(e.key) {
+                        case ' ':
+                            e.preventDefault();
+                            if (!this.isCameraActive) {
+                                this.setupMediaPipe();
+                            }
+                            break;
+                        case 'r':
+                            this.resetGame();
+                            break;
+                        case 'p':
+                            this.testParticleEffect();
+                            break;
+                    }
+                });
+
+                // 测试按钮（用于无摄像头环境）
+                this.createTestButtons();
+            }
+
+            createTestButtons() {
+                const testContainer = document.createElement('div');
+                testContainer.style.cssText = `
+                    position: absolute;
+                    bottom: 20px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    background: rgba(0,0,0,0.8);
+                    padding: 10px;
+                    border-radius: 8px;
+                    display: flex;
+                    gap: 10px;
+                    z-index: 1000;
+                    flex-wrap: wrap;
+                    justify-content: center;
+                    max-width: 400px;
+                `;
+
+                const buttons = [
+                    { text: '手动切换', action: () => this.manualStateTransition() },
+                    { text: '测试上升', action: () => this.testAscending() },
+                    { text: '测试悬停', action: () => this.testHovering() },
+                    { text: '测试粒子', action: () => this.testParticleEffect() },
+                    { text: '重置', action: () => this.resetGame() },
+                    { text: '显示坐标', action: () => this.toggleCoordinateDisplay() }
+                ];
+
+                buttons.forEach(btn => {
+                    const button = document.createElement('button');
+                    button.textContent = btn.text;
+                    button.style.cssText = `
+                        padding: 8px 12px;
+                        background: #00ff88;
+                        border: none;
+                        border-radius: 4px;
+                        color: #000;
+                        font-weight: bold;
+                        cursor: pointer;
+                        font-size: 11px;
+                        min-width: 70px;
+                    `;
+                    button.onclick = btn.action;
+                    testContainer.appendChild(button);
+                });
+
+                document.body.appendChild(testContainer);
+            }
+
+            // 切换坐标显示
+            toggleCoordinateDisplay() {
+                if (this.ui.handLandmarks.style.display === 'none') {
+                    this.ui.handLandmarks.style.display = 'block';
+                    console.log('📊 坐标显示已开启');
+                } else {
+                    this.ui.handLandmarks.style.display = 'none';
+                    console.log('📊 坐标显示已关闭');
+                }
+            }
+
+            // 手动触发状态转换（用于测试和调试）
+            manualStateTransition() {
+                switch (this.state) {
+                    case GameState.IDLE:
+                        this.startAscending();
+                        break;
+                    case GameState.ASCENDING:
+                        this.startHovering();
+                        break;
+                    case GameState.HOVERING_NEAR:
+                        this.startDissolving();
+                        break;
+                    case GameState.DISSOLVING:
+                        this.resetGame();
+                        break;
+                }
+            }
+
+            // 测试方法
+            testAscending() {
+                if (this.state === GameState.IDLE) {
+                    this.startAscending();
+                    // 模拟手部高度变化
+                    let handY = 0.8;
+                    const interval = setInterval(() => {
+                        if (this.state !== GameState.ASCENDING) {
+                            clearInterval(interval);
+                            return;
+                        }
+                        this.updateModelHeight(handY);
+                        handY -= 0.05;
+                        if (handY < 0.2) {
+                            clearInterval(interval);
+                        }
+                    }, 100);
+                }
+            }
+
+            testHovering() {
+                if (this.state === GameState.ASCENDING) {
+                    this.startHovering();
+                }
+            }
+
+            testParticleEffect() {
+                if (this.state === GameState.HOVERING_NEAR) {
+                    this.startDissolving();
+                } else {
+                    // 强制进入粒子阶段进行测试
+                    this.state = GameState.HOVERING_NEAR;
+                    this.model.position.copy(this.modelTargetPosition);
+                    this.startDissolving();
+                }
+            }
+
+            // UI 更新方法
+            updateStatus(text) {
+                if (this.ui.status) {
+                    this.ui.status.textContent = text;
+                    // 颜色变化
+                    const colors = {
+                        '准备就绪': '#00ff88',
+                        '上升中': '#0088ff',
+                        '悬停': '#ffaa00',
+                        '粒子': '#ff6b6b'
+                    };
+                    
+                    let color = '#00ff88';
+                    for (const [key, value] of Object.entries(colors)) {
+                        if (text.includes(key)) {
+                            color = value;
+                            break;
+                        }
+                    }
+                    this.ui.status.style.color = color;
+                }
+            }
+
+            updateCameraStatus() {
+                if (this.ui.cameraStatus) {
+                    this.ui.cameraStatus.textContent = this.isCameraActive 
+                        ? '📷 摄像头: 运行中' 
+                        : '📷 摄像头: 未启动';
+                    this.ui.cameraStatus.style.color = this.isCameraActive ? '#00ff88' : '#ff6b6b';
+                }
+            }
+
+            updateGestureIndicator(gesture) {
+                if (this.ui.gestureIndicator) {
+                    this.ui.gestureIndicator.textContent = `手势: ${gesture}`;
+                    if (gesture !== '无') {
+                        this.ui.gestureIndicator.classList.add('active');
+                    } else {
+                        this.ui.gestureIndicator.classList.remove('active');
+                    }
+                }
+            }
+
+            updateHandLandmarks(landmarks) {
+                if (this.ui.handLandmarks && landmarks) {
+                    const info = [
+                        `手部位置: X:${landmarks[0].x.toFixed(2)} Y:${landmarks[0].y.toFixed(2)}`,
+                        `手腕: (${landmarks[0].x.toFixed(2)}, ${landmarks[0].y.toFixed(2)}, ${landmarks[0].z.toFixed(2)})`,
+                        `食指: (${landmarks[8].x.toFixed(2)}, ${landmarks[8].y.toFixed(2)})`
+                    ];
+                    this.ui.handLandmarks.innerHTML = info.join('<br>');
+                }
+            }
+
+            showParticleEffect() {
+                if (this.ui.particleInfo) {
+                    this.ui.particleInfo.classList.add('active');
+                }
+            }
+
+            hideParticleEffect() {
+                if (this.ui.particleInfo) {
+                    this.ui.particleInfo.classList.remove('active');
+                }
+            }
+
+            hideLoading() {
+                if (this.ui.loading) {
+                    this.ui.loading.style.display = 'none';
+                }
+            }
+
+            showError(message) {
+                if (this.ui.error) {
+                    this.ui.error.textContent = message;
+                    this.ui.error.style.display = 'block';
+                    setTimeout(() => {
+                        this.ui.error.style.display = 'none';
+                    }, 5000);
+                }
+            }
+
+            updateUI() {
+                this.updateCameraStatus();
+                this.updateStatus('准备就绪 - 点击屏幕或按空格键开始');
+            }
+
+            // 辅助数学函数
+            distance(p1, p2) {
+                return Math.sqrt(
+                    Math.pow(p1.x - p2.x, 2) + 
+                    Math.pow(p1.y - p2.y, 2) + 
+                    Math.pow(p1.z - p2.z, 2)
+                );
+            }
+
+            angle(p1, p2, p3) {
+                // 计算三点之间的角度
+                const v1 = { x: p1.x - p2.x, y: p1.y - p2.y };
+                const v2 = { x: p3.x - p2.x, y: p3.y - p2.y };
+                
+                const dot = v1.x * v2.x + v1.y * v2.y;
+                const mag1 = Math.sqrt(v1.x * v1.x + v1.y * v1.y);
+                const mag2 = Math.sqrt(v2.x * v2.x + v2.y * v2.y);
+                
+                const angle = Math.acos(dot / (mag1 * mag2));
+                return angle * (180 / Math.PI);
+            }
+
+            // 动画循环
+            animate() {
+                requestAnimationFrame(() => this.animate());
+                
+                // 持续的微小动画
+                if (this.model && this.state === GameState.IDLE) {
+                    this.model.rotation.y += 0.005;
+                    this.model.position.y += Math.sin(Date.now() * 0.001) * 0.002;
+                }
+
+                if (this.renderer && this.scene && this.camera) {
+                    this.renderer.render(this.scene, this.camera);
+                }
+            }
+        }
+
+        // 启动游戏
+        window.addEventListener('DOMContentLoaded', () => {
+            const game = new GestureGame();
+            game.animate();
+            
+            // 全局访问（用于调试）
+            window.gestureGame = game;
+            
+            console.log('🎮 3D 手势交互游戏已加载');
+            console.log('💡 提示：点击屏幕或按空格键启动摄像头');
+            console.log('🎮 测试按钮：使用底部按钮测试各个阶段');
+        });
+    </script>
+</body>
+</html>
